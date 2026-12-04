@@ -20,9 +20,14 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
 
-from payguard.features import FEATURE_NAMES, FeatureStore, featurize_transactions, to_matrix
+from payguard.features import (
+    FEATURE_NAMES,
+    BinaryAwareScaler,
+    FeatureStore,
+    featurize_transactions,
+    to_matrix,
+)
 from payguard.simulator import generate_stream
 
 
@@ -223,7 +228,7 @@ def train(
     test_size: float = 0.2,
     seed: int = 42,
     use_baseline: bool = True,
-) -> tuple[object, EvaluationReport, EvaluationReport | None, list[dict[str, float]], np.ndarray, np.ndarray, list[str], StandardScaler]:
+) -> tuple[object, EvaluationReport, EvaluationReport | None, list[dict[str, float]], np.ndarray, np.ndarray, list[str], BinaryAwareScaler]:
     """Train the fraud detector on a generated stream.
 
     The stream is split chronologically rather than randomly, so the test set
@@ -244,7 +249,7 @@ def train(
     x_train, x_test = matrix[:split_index], matrix[split_index:]
     y_train, y_test = target[:split_index], target[split_index:]
 
-    scaler = StandardScaler()
+    scaler = BinaryAwareScaler(list(FEATURE_NAMES))
     x_train_scaled = scaler.fit_transform(x_train)
     x_test_scaled = scaler.transform(x_test)
 

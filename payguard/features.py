@@ -18,6 +18,8 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+import numpy as np
+
 from payguard.domain import PaymentMethod, Transaction
 
 # Sliding windows used for velocity features, in minutes.
@@ -291,3 +293,126 @@ def to_matrix(
     """Convert feature dictionaries into a dense matrix."""
     names = feature_names or FEATURE_NAMES
     return [[float(row.get(name, 0.0)) for name in names] for row in rows]
+
+
+# The features that are indicators: they are either 0.0 or 1.0 and
+# nothing else.
+#
+# Standardizing a sparse indicator is not meaningful and is numerically
+# hostile. `country_mismatch` fires on a small fraction of the stream,
+# so its standard deviation is tiny, and dividing by it produces values
+# of 60-70 standard deviations. Those values overflow the intermediate
+# arithmetic inside scikit-learn's solver even though the fitted
+# coefficients come out fine, which shows up as hundreds of
+# "overflow encountered in matmul" warnings and makes the training run
+# look broken when it is not.
+#
+# An indicator also has no units to standardize. A distance in
+# kilometres and a distance in miles are the same kind of number and
+# the comparison between them means something. A flag is a flag, and
+# rescaling it changes the flag into a number that is harder to read.
+BINARY_FEATURES = frozenset(
+    {
+        "is_night",
+        "is_weekend",
+        "is_high_risk_country",
+        "is_home_country",
+        "country_mismatch",
+        "device_known",
+        "device_seen_before",
+        "is_crypto",
+        "short_window_burst",
+        "is_card_testing_amount",
+        "has_card_bin",
+    }
+)
+
+
+class BinaryAwareScaler:
+    """A standard scaler that leaves binary indicators alone.
+
+    It behaves exactly like scikit-learn's ``StandardScaler`` for every
+    continuous feature, and passes binary indicators through unchanged.
+
+    The class lives in this module rather than in ``model`` so that a
+    scaler pickled into ``model.joblib`` can always be unpickled: the
+    path ``payguard.features.BinaryAwareScaler`` is part of the
+    package's public surface.
+
+    Attributes:
+        feature_names: The names of the features, in matrix order.
+    """
+
+    def __init__(self, feature_names: list[str] | None = None) -> None:
+        self.feature_names = list(feature_names or FEATURE_NAMES)
+        self.mean_: list[float] = []
+        self.scale_: list[float] = []
+        self.binary_mask_: list[bool] = []
+        self.n_features_in_: int = 0
+
+    def fit(self, matrix: np.ndarray) -> "BinaryAwareScaler":
+        """Fit the scaler to a matrix of features."""
+        array = np.asarray(matrix, dtype=float)
+        if array.ndim != 2:
+            raise ValueError("the feature matrix must be two-dimensional")
+
+        self.n_features_in_ = array.shape[1]
+        names = self.feature_names
+        if len(names) != array.shape[1]:
+            names = list(FEATURE_NAMES[: array.shape[1]])
+
+        self.binary_mask_ = [name in BINARY_FEATURES for name in names]
+
+        means = array.mean(axis=0)
+        scales = array.std(axis=0)
+        # A feature that never varies has no scale, so dividing by it
+        # would produce a division by zero. The scale is set to one and
+        # the value is left as it is.
+        scales = np.where(scales == 0.0, 1.0, scales)
+
+        self.mean_ = [float(value) for value in means]
+        self.scale_ = [float(value) for value in scales]
+        return self
+
+    def transform(self, matrix: np.ndarray) -> np.ndarray:
+        """Scale a matrix of features.
+
+        Binary indicators are returned unchanged, and the continuous
+        features are centred and scaled.
+        """
+        array = np.asarray(matrix, dtype=float)
+        if not self.mean_:
+            raise ValueError("the scaler has not been fitted")
+
+        if array.shape[1] != len(self.mean_):
+            raise ValueError(
+                f"expected {len(self.mean_)} features, got {array.shape[1]}"
+            )
+
+        result = array.astype(float, copy=True)
+        for index, is_binary in enumerate(self.binary_mask_):
+            if is_binary:
+                continue
+            result[:, index] = (result[:, index] - self.mean_[index]) / self.scale_[
+                index
+            ]
+        return result
+
+    def fit_transform(self, matrix: np.ndarray) -> np.ndarray:
+        """Fit the scaler and scale the matrix in one step."""
+        return self.fit(matrix).transform(matrix)
+
+    def inverse_transform(self, matrix: np.ndarray) -> np.ndarray:
+        """Undo the scaling of a matrix of features."""
+        array = np.asarray(matrix, dtype=float)
+        if not self.mean_:
+            raise ValueError("the scaler has not been fitted")
+
+        result = array.astype(float, copy=True)
+        for index, is_binary in enumerate(self.binary_mask_):
+            if is_binary:
+                continue
+            result[:, index] = (
+                result[:, index] * self.scale_[index] + self.mean_[index]
+            )
+        return result

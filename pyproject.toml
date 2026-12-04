@@ -5,6 +5,7 @@ description = "Real-time payment fraud detection with streaming feature engineer
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
+authors = [{ name = "Xavier Chan", email = "chanxaviersy@gmail.com" }]
 dependencies = [
     "numpy>=1.26,<3.0",
     "pandas>=2.0,<3.0",
