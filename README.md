@@ -4,6 +4,54 @@ Real-time payment fraud detection for card and wallet transactions. A streaming 
 
 The project is self-contained: it generates its own labelled transaction stream, trains its own model, and serves scoring over HTTP.
 
+## 繁體中文（香港）
+
+PayGuard 是一個即時支付欺詐偵測系統，處理信用卡同電子錢包交易。串流式特徵儲存庫會即時計算每位客戶嘅行為訊號，gradient boosting 分類器為每筆交易打分，最後由一套明文規則將概率轉化成實際營運決定 —— 批准、覆核、要求驗證，或者攔截。
+
+專案完全自足：自己產生帶標籤嘅交易串流、自己訓練模型，並且透過 HTTP 提供打分服務。
+
+**主要功能**
+
+- **串流式特徵工程** —— 以 5 分鐘、1 小時、24 小時三個滑動窗口，逐一計算每名客戶嘅交易頻率同金額總和，全部增量式運算。
+- **偏離訊號** —— 每筆金額都會同該客戶自己嘅歷史平均數同標準差比較，令模型學識到「對呢位客戶嚟講」咩先算異常，而唔係用一個全體通用嘅門檻。
+- **六種欺詐模式** —— 信用卡試探、帳戶接管、連續高頻交易、地理異常、金額飆升，同埋機械人農場，每一種都有獨立嘅行為特徵。
+- **明文決策規則** —— 四個風險級別，針對攔截、額外身份驗證（step-up authentication）同埋人工覆核各自設有門檻。
+- **人類可讀嘅原因** —— 每筆交易都附帶付款分析員可以直接採取行動嘅解釋。
+- **實測吞吐量** —— 系統會報告每秒交易數同每筆交易延遲。
+
+**結果**
+
+以 50,000 筆產生嘅交易訓練，採用按時間先後切割，所以測試集係「之後」嘅流量，而唔係隨機抽樣。
+
+| 指標 | PayGuard | 線性基準模型 |
+|---|---|---|
+| Precision | 0.946 | 0.653 |
+| Recall | 0.924 | 0.956 |
+| F1 | **0.935** | 0.776 |
+| ROC AUC | **0.9954** | 0.9941 |
+| Average precision | **0.966** | — |
+
+Boosted 模型用略低嘅 recall 換取明顯較高嘅 precision。喺欺詐偵測上呢個取捨好重要：每一個假陽性都會令分析員多花一次人手覆核。
+
+**四個決策級別**
+
+| 級別 | 決定 | 意思 |
+|---|---|---|
+| `low` | `allow` | 直接批准 |
+| `medium` | `allow_with_review` | 批准，但列入覆核名單 |
+| `high` | `challenge` | 要求額外身份驗證（例如一次性密碼） |
+| `critical` | `block` | 直接攔截 |
+
+**技術棧**
+
+| 層面 | 採用方案 |
+|---|---|
+| 模型 | scikit-learn `HistGradientBoostingClassifier`，以 sigmoid 校準 |
+| 特徵 | 以 NumPy 寫成嘅串流式特徵儲存庫 |
+| 服務 | FastAPI、Uvicorn |
+| 持久化 | joblib（模型連同 scaler 同門檻一併存放） |
+| 測試 | pytest、httpx |
+
 ## Highlights
 
 - **Streaming feature engineering** — sliding-window velocity counts and sums over 5-minute, 1-hour, and 24-hour windows, computed incrementally per customer.
