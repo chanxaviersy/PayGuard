@@ -121,3 +121,82 @@ def test_featurize_returns_labels_matching_transactions() -> None:
     rows, labels = featurize_transactions(transactions)
     assert len(rows) == len(labels) == len(transactions)
     assert sum(labels) == sum(t.is_fraud for t in transactions)
+
+
+def test_binary_features_are_left_unscaled() -> None:
+    """Indicators pass through the scaler unchanged.
+
+    A binary indicator has no units to standardize, and rescaling one
+    that fires rarely produces values of dozens of standard
+    deviations, which overflows the arithmetic inside scikit-learn's
+    solver.
+    """
+    import numpy as np
+
+    from payguard.features import BINARY_FEATURES, BinaryAwareScaler
+
+    scaler = BinaryAwareScaler(list(FEATURE_NAMES))
+
+    matrix = np.zeros((200, len(FEATURE_NAMES)), dtype=float)
+    matrix[:, 0] = np.linspace(10.0, 2000.0, 200)
+    mismatch_index = FEATURE_NAMES.index("country_mismatch")
+    matrix[:4, mismatch_index] = 1.0
+
+    scaled = scaler.fit_transform(matrix)
+
+    assert set(np.unique(scaled[:, mismatch_index])) <= {0.0, 1.0}
+    assert scaled[:, mismatch_index].max() <= 1.0
+
+    # The continuous features are scaled, so they are centred.
+    amount_index = FEATURE_NAMES.index("amount")
+    assert abs(float(scaled[:, amount_index].mean())) < 1e-9
+
+
+def test_scaler_round_trips_continuous_features() -> None:
+    """Scaling and unscaling returns the original continuous values."""
+    import numpy as np
+
+    from payguard.features import BinaryAwareScaler
+
+    scaler = BinaryAwareScaler(list(FEATURE_NAMES))
+
+    matrix = np.zeros((50, len(FEATURE_NAMES)), dtype=float)
+    matrix[:, 0] = np.linspace(10.0, 500.0, 50)
+    matrix[:, 2] = np.linspace(-3.0, 3.0, 50)
+
+    restored = scaler.inverse_transform(scaler.fit_transform(matrix))
+
+    for name in ("amount", "amount_zscore"):
+        index = FEATURE_NAMES.index(name)
+        assert np.allclose(restored[:, index], matrix[:, index])
+
+
+def test_scaler_rejects_a_mismatched_matrix() -> None:
+    """A matrix with the wrong number of features is refused."""
+    import numpy as np
+
+    from payguard.features import BinaryAwareScaler
+
+    scaler = BinaryAwareScaler(list(FEATURE_NAMES))
+    scaler.fit(np.zeros((10, len(FEATURE_NAMES))))
+
+    try:
+        scaler.transform(np.zeros((10, len(FEATURE_NAMES) + 1)))
+    except ValueError:
+        return
+    raise AssertionError("a mismatched matrix should be refused")
+
+
+def test_declared_binary_features_are_all_indicators() -> None:
+    """Every feature named as binary really only ever takes 0 or 1."""
+    import numpy as np
+
+    from payguard.features import BINARY_FEATURES
+
+    transactions = list(generate_stream(n_transactions=600, seed=11))
+    rows, _ = featurize_transactions(transactions)
+
+    for name in BINARY_FEATURES:
+        assert name in FEATURE_NAMES, f"{name} is not a declared feature"
+        values = {row[name] for row in rows}
+        assert values <= {0.0, 1.0}, f"{name} took the value {values}"

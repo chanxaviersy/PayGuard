@@ -43,10 +43,16 @@ def test_baseline_is_weaker_than_the_boosted_model(transactions) -> None:
     x_train, x_test = matrix[:split], matrix[split:]
     y_train, y_test = target[:split], target[split:]
 
-    from sklearn.preprocessing import StandardScaler
+    from payguard.features import BinaryAwareScaler
 
-    scaler = StandardScaler()
+    scaler = BinaryAwareScaler(list(FEATURE_NAMES))
     scaled_train = scaler.fit_transform(x_train)
+    # The baseline is fitted on scaled features, so it has to be scored
+    # on scaled features too. Evaluating it on the raw test matrix
+    # feeds the model values that are thousands of times larger than
+    # anything it was fitted on, which overflows inside scikit-learn
+    # and produces a baseline that looks worse than chance.
+    scaled_test = scaler.transform(x_test)
 
     boosted = build_pipeline(use_calibration=False)
     boosted.fit(x_train, y_train)
@@ -54,8 +60,13 @@ def test_baseline_is_weaker_than_the_boosted_model(transactions) -> None:
 
     baseline = build_baseline()
     baseline.fit(scaled_train, y_train)
-    baseline_report = evaluate(baseline, x_test, y_test)
+    baseline_report = evaluate(baseline, scaled_test, y_test)
 
+    # The comparison only means something if the baseline is actually
+    # a working model, so it is checked for that first.
+    assert baseline_report.roc_auc > 0.5, (
+        "the baseline should be a working classifier, not a broken one"
+    )
     assert boosted_report.roc_auc > baseline_report.roc_auc
 
 

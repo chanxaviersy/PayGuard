@@ -179,7 +179,7 @@ tests/
 ## Testing
 
 ```bash
-pytest
+pytest                    # 55 tests
 ```
 
 The suite covers generator correctness, feature-store behaviour under velocity bursts, threshold tuning, pipeline throughput, and the HTTP surface.
